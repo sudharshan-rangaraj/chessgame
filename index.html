@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Room Chess</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101827;color:#f8fafc;font-family:system-ui,Arial,sans-serif;min-height:100vh;padding:24px}
+.app{max-width:760px;margin:auto}.top{text-align:center;margin-bottom:22px}.top h1{margin:0;font-size:clamp(28px,5vw,42px)}.muted{color:#aab7ca}
+.panel{background:#1c293b;border:1px solid #334155;border-radius:16px;padding:18px;margin:14px 0}
+input,button{font:inherit;border-radius:10px;padding:11px 14px}input{background:#0f172a;border:1px solid #475569;color:white;min-width:0;width:100%;text-transform:uppercase}
+button{border:0;background:#38bdf8;color:#082032;font-weight:700;cursor:pointer}button.secondary{background:#334155;color:white}button:disabled{opacity:.45;cursor:not-allowed}
+.actions{display:flex;gap:10px;flex-wrap:wrap}.actions>*{flex:1}.roomline{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#board{display:grid;grid-template-columns:repeat(8,1fr);width:min(92vw,560px);aspect-ratio:1;margin:14px auto;border:5px solid #334155;border-radius:5px;overflow:hidden}
+.square{position:relative;border:0;border-radius:0;padding:0;display:grid;place-items:center;font-family:"DejaVu Sans","Segoe UI Symbol",serif;font-size:clamp(28px,7vw,57px);line-height:1}
+.light{background:#f0d9b5;color:#171717}.dark{background:#b58863;color:#171717}.square.selected{box-shadow:inset 0 0 0 5px #facc15}.square.target:after{content:"";width:23%;aspect-ratio:1;border-radius:50%;background:#166534aa;position:absolute}.square.capture:after{content:"";position:absolute;inset:3px;border:5px solid #16653499;border-radius:50%}
+.status{text-align:center;font-weight:700;font-size:18px;min-height:28px}.hidden{display:none!important}.note{font-size:13px;color:#aab7ca;line-height:1.5}.roomcode{font-size:24px;letter-spacing:3px;font-weight:800}.error{color:#fca5a5;min-height:22px;text-align:center}
+@media(max-width:480px){body{padding:12px}.panel{padding:13px}.actions{flex-direction:column}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top"><h1>♟ Room Chess</h1><div class="muted">Play chess with a friend, anywhere.</div></header>
+
+  <section class="panel" id="lobby">
+    <h2>Create a room</h2>
+    <p class="note">Create a private match and share its code with your friend.</p>
+    <button id="createBtn">Create room</button>
+    <hr style="border-color:#334155;margin:20px 0">
+    <h2>Join a room</h2>
+    <div class="actions"><input id="roomInput" maxlength="6" placeholder="ENTER 6-CHARACTER CODE"><button id="joinBtn">Join room</button></div>
+  </section>
+
+  <section class="panel hidden" id="game">
+    <div class="roomline"><div><div class="muted">ROOM CODE</div><div class="roomcode" id="roomCode"></div></div><button class="secondary" id="copyBtn">Copy code</button></div>
+    <p id="youAre" class="muted"></p>
+    <div class="status" id="status">Connecting…</div>
+    <div id="board" aria-label="Chess board"></div>
+    <div class="actions"><button class="secondary" id="flipBtn">Flip board</button><button class="secondary" id="leaveBtn">Leave room</button></div>
+    <p class="note">Select one of your pieces, then select a highlighted destination. Pawn promotion defaults to a queen.</p>
+  </section>
+  <div class="error" id="message"></div>
+  <p class="note">This is a starter implementation. Use Firebase Authentication and database security rules before publishing it publicly.</p>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getDatabase, ref, set, get, onValue, runTransaction, remove } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+import { Chess } from "https://esm.sh/chess.js@1.0.0";
+
+// 1. Replace these values with your Firebase project's Web App configuration.
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT.firebaseapp.com",
+  databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+  projectId: "YOUR_PROJECT",
+  storageBucket: "YOUR_PROJECT.appspot.com",
+  messagingSenderId: "YOUR_SENDER_ID",
+  appId: "YOUR_APP_ID"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const $ = id => document.getElementById(id);
+const glyph = {w:{k:"♔",q:"♕",r:"♖",b:"♗",n:"♘",p:"♙"},b:{k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"}};
+const playerId = sessionStorage.getItem("chessPlayerId") || crypto.randomUUID();
+sessionStorage.setItem("chessPlayerId", playerId);
+
+let roomId = null, myColor = null, game = new Chess(), unsubscribe = null;
+let selected = null, legalTargets = [], flipped = false, busy = false;
+
+function say(text=""){ $("message").textContent = text; }
+function makeCode(){ return Array.from(crypto.getRandomValues(new Uint8Array(4)),x=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[x%32]).join("").slice(0,6); }
+
+async function createRoom(){
+  say("");
+  try{
+    let code, snap;
+    do { code=makeCode(); snap=await get(ref(db,`rooms/${code}`)); } while(snap.exists());
+    const initial = new Chess();
+    await set(ref(db,`rooms/${code}`),{
+      fen:initial.fen(), white:playerId, black:null, status:"waiting",
+      updatedAt:Date.now()
+    });
+    enterRoom(code,"w");
+  }catch(e){say("Could not create room: "+e.message);}
+}
+
+async function joinRoom(){
+  say("");
+  const code=$("roomInput").value.trim().toUpperCase();
+  if(!/^[A-Z2-9]{6}$/.test(code)){say("Enter a valid 6-character room code.");return;}
+  try{
+    const roomRef=ref(db,`rooms/${code}`);
+    let assigned=null;
+    const result=await runTransaction(roomRef,current=>{
+      if(!current || current.status==="finished") return;
+      if(current.white===playerId){assigned="w";return current;}
+      if(current.black===playerId){assigned="b";return current;}
+      if(!current.black){assigned="b";return {...current,black:playerId,status:"playing",updatedAt:Date.now()};}
+      return;
+    });
+    if(!result.committed || !assigned){say("Room not found or already full.");return;}
+    enterRoom(code,assigned);
+  }catch(e){say("Could not join room: "+e.message);}
+}
+
+function enterRoom(code,color){
+  if(unsubscribe)unsubscribe();
+  roomId=code;myColor=color;selected=null;legalTargets=[];
+  $("lobby").classList.add("hidden");$("game").classList.remove("hidden");
+  $("roomCode").textContent=code;
+  $("youAre").textContent=`You are playing ${color==="w"?"White ♙":"Black ♟"}.`;
+  unsubscribe=onValue(ref(db,`rooms/${code}`),snap=>{
+    if(!snap.exists()){say("This room no longer exists.");return;}
+    const data=snap.val();
+    try{game.load(data.fen);}catch(e){say("Received an invalid game position.");return;}
+    render(data);
+  },e=>say("Connection error: "+e.message));
+}
+
+function render(room){
+  const board=$("board");board.innerHTML="";
+  const files=flipped?"hgfedcba":"abcdefgh";
+  const ranks=flipped?"12345678":"87654321";
+  const moves=game.moves({verbose:true});
+  for(const rank of ranks)for(const file of files){
+    const square=file+rank, piece=game.get(square), button=document.createElement("button");
+    const light=((file.charCodeAt(0)-97)+Number(rank))%2===0;
+    button.className="square "+(light?"light":"dark");
+    if(selected===square)button.classList.add("selected");
+    if(legalTargets.includes(square))button.classList.add(piece?"capture":"target");
+    button.dataset.square=square;
+    if(piece)button.textContent=glyph[piece.color][piece.type];
+    button.addEventListener("click",()=>clickSquare(square,room));
+    board.appendChild(button);
+  }
+  let message;
+  if(game.isCheckmate())message=`Checkmate — ${game.turn()==="w"?"Black":"White"} wins!`;
+  else if(game.isDraw())message="Draw!";
+  else if(game.isCheck())message=`${game.turn()==="w"?"White":"Black"} to move — Check!`;
+  else message=`${game.turn()==="w"?"White":"Black"} to move`;
+  if(room.status==="waiting")message="Waiting for your friend to join…";
+  if(room.status==="finished")message="This match has ended.";
+  $("status").textContent=message;
+  $("youAre").textContent=`You are ${myColor==="w"?"White ♙":"Black ♟"} · ${room.black?"Opponent connected":"Waiting for opponent"}`;
+}
+
+function clickSquare(square,room){
+  if(busy || room.status!=="playing" || game.isGameOver())return;
+  if(game.turn()!==myColor){say("Wait for your turn.");return;}
+  const piece=game.get(square);
+  if(selected){
+    const move=game.moves({square:selected,verbose:true}).find(m=>m.to===square);
+    if(move){
+      sendMove(selected,square,move);return;
+    }
+  }
+  if(piece && piece.color===myColor){
+    selected=square;
+    legalTargets=game.moves({square,verbose:true}).map(m=>m.to);
+  }else{selected=null;legalTargets=[];}
+  render(room);
+}
+
+async function sendMove(from,to,move){
+  busy=true;say("");
+  try{
+    const promotion=move.flags.includes("p")?"q":undefined;
+    const roomRef=ref(db,`rooms/${roomId}`);
+    const result=await runTransaction(roomRef,current=>{
+      if(!current || current.status!=="playing")return;
+      const expected=myColor==="w"?current.white:current.black;
+      if(expected!==playerId)return;
+      const latest=new Chess(current.fen);
+      if(latest.turn()!==myColor)return;
+      try{latest.move({from,to,...(promotion?{promotion}:{})});}
+      catch(e){return;}
+      return {...current,fen:latest.fen(),status:latest.isGameOver()?"finished":"playing",updatedAt:Date.now()};
+    });
+    if(!result.committed)say("Move could not be played. Please try again.");
+  }catch(e){say("Move failed: "+e.message);}
+  finally{selected=null;legalTargets=[];busy=false;}
+}
+
+$("createBtn").addEventListener("click",createRoom);
+$("joinBtn").addEventListener("click",joinRoom);
+$("roomInput").addEventListener("keydown",e=>{if(e.key==="Enter")joinRoom();});
+$("copyBtn").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(roomId);say("Room code copied.");}catch(e){say("Your room code is "+roomId);}});
+$("flipBtn").addEventListener("click",()=>{flipped=!flipped;get(ref(db,`rooms/${roomId}`)).then(s=>s.exists()&&render(s.val()));});
+$("leaveBtn").addEventListener("click",()=>{if(unsubscribe)unsubscribe();unsubscribe=null;roomId=null;myColor=null;$("game").classList.add("hidden");$("lobby").classList.remove("hidden");say("You left the match.");});
+</script>
+</body>
+</html>
