@@ -1,151 +1,246 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Room Chess — Frontend Only</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess with friends</title>
 <style>
-:root{color-scheme:dark;--bg:#0b1220;--panel:#172235;--muted:#9fb0c7;--line:#314158;--accent:#5eead4}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f8fafc;font:16px/1.45 system-ui,Segoe UI,sans-serif;padding:20px}
-main{max-width:760px;margin:auto}header{text-align:center;margin:8px 0 22px}h1{margin:0;font-size:clamp(28px,5vw,42px)}p{margin:7px 0;color:var(--muted)}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}
-h2{font-size:19px;margin:0 0 10px}.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1;min-width:130px}
-input,button{font:inherit;border-radius:10px;padding:12px;border:1px solid var(--line)}
-input{background:#0c1627;color:white;text-transform:uppercase;min-width:0;width:100%}
-button{background:var(--accent);color:#062a28;font-weight:750;cursor:pointer}button.alt{background:#2b3b52;color:#fff}button:disabled{opacity:.45;cursor:not-allowed}
-.hidden{display:none!important}.roombar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.code{font-size:25px;font-weight:850;letter-spacing:4px}.status{text-align:center;font-weight:750;font-size:18px;margin:14px 0;min-height:28px}
-#board{width:min(94vw,560px);aspect-ratio:1;display:grid;grid-template-columns:repeat(8,1fr);margin:12px auto;border:5px solid #334155;border-radius:5px;overflow:hidden}
-.sq{border:0;border-radius:0;padding:0;display:grid;place-items:center;position:relative;font-family:"DejaVu Sans","Segoe UI Symbol",serif;font-size:clamp(28px,7.5vw,58px);line-height:1}
-.light{background:#f0d9b5;color:#171717}.dark{background:#b58863;color:#171717}.sq.sel{box-shadow:inset 0 0 0 5px #facc15}.sq.target:after{content:"";position:absolute;width:22%;aspect-ratio:1;border-radius:50%;background:#166534aa}.sq.take:after{content:"";position:absolute;inset:3px;border:5px solid #16653499;border-radius:50%}
-.small{font-size:13px;color:var(--muted)}.message{min-height:22px;color:#fca5a5;text-align:center}.warning{border-left:3px solid #fbbf24;padding-left:10px}.controls{display:flex;gap:10px;flex-wrap:wrap}.controls button{flex:1}
-@media(max-width:460px){body{padding:10px}.panel{padding:13px}}
+  :root{--bg:#12343b;--panel:#f3f6f4;--ink:#10242a;--light:#e8ddc0;--dark:#5d8a72;--accent:#f2b134}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--panel);min-height:100vh;padding:16px}
+  main{max-width:520px;margin:auto;display:grid;gap:12px}
+  h1{font-family:Georgia,serif}
+  .card{background:var(--panel);color:var(--ink);padding:16px;border-radius:8px;display:grid;gap:10px}
+  button,input{font:inherit;padding:10px 14px;border-radius:6px;border:2px solid var(--ink)}
+  button{background:var(--accent);color:var(--ink);font-weight:600;cursor:pointer}
+  input{text-transform:uppercase;letter-spacing:3px;min-width:0;flex:1}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  [hidden]{display:none!important}
+  #board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;aspect-ratio:1;container-type:inline-size}
+  .sq{display:grid;place-items:center;font-size:10cqw;line-height:1;cursor:pointer;background:var(--light);position:relative;aspect-ratio:1}
+  .sq.d{background:var(--dark)}
+  .sq.sel,.sq.last{box-shadow:inset 0 0 0 4px var(--accent)}
+  .sq.hint::after{content:"";position:absolute;width:28%;height:28%;border-radius:50%;background:#0006}
+  .w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000}
+  .b{color:#111}
+  #moves{font-size:14px;max-height:80px;overflow:auto}
 </style>
 </head>
 <body>
 <main>
-<header><h1>♟ Room Chess</h1><p>Frontend-only chess for two players</p></header>
+  <h1>Chess with friends</h1>
 
-<section class="panel" id="lobby">
-  <h2>Create a room</h2>
-  <p>Start a match as White and share the room code.</p>
-  <button id="create">Create room</button>
-  <hr style="border-color:var(--line);margin:20px 0">
-  <h2>Join a room</h2>
-  <div class="row"><input id="joinCode" maxlength="6" placeholder="6-CHARACTER ROOM CODE"><button id="join">Join room</button></div>
-  <p class="small warning">No database or server is used. This demo shares room state through this browser's local storage, so both players must use separate tabs/windows in the same browser profile on the same device. A room code cannot connect different devices by itself.</p>
-</section>
+  <section id="lobby" class="card">
+    <button id="create">Create room</button>
+    <div class="row">
+      <input id="codeInput" maxlength="6" placeholder="CODE" aria-label="Room code">
+      <button id="join">Join room</button>
+    </div>
+  </section>
 
-<section class="panel hidden" id="match">
-  <div class="roombar"><div><div class="small">ROOM CODE</div><div class="code" id="codeLabel"></div></div><button class="alt" id="copy">Copy code</button></div>
-  <p id="role"></p>
-  <div class="status" id="status">Waiting for opponent…</div>
-  <div id="board"></div>
-  <div class="controls"><button class="alt" id="flip">Flip board</button><button class="alt" id="resign">Resign</button><button class="alt" id="exit">Leave room</button></div>
-  <p class="small">Select a piece, then select a highlighted square. Pawn promotion is automatic to a queen.</p>
-</section>
-<div class="message" id="message"></div>
-<p class="small">Chess rules are provided by chess.js loaded from a CDN. No game database is used.</p>
+  <p id="status" role="status">Create a room, or enter a friend's code.</p>
+
+  <section id="game" hidden>
+    <div class="row" style="align-items:center;margin-bottom:8px">
+      <strong>Room <span id="room"></span></strong>
+      <button id="share">Copy invite link</button>
+    </div>
+    <div id="board"></div>
+    <div id="promo" class="row card" hidden>Promote to:
+      <button data-p="q">Queen</button><button data-p="r">Rook</button>
+      <button data-p="b">Bishop</button><button data-p="n">Knight</button>
+    </div>
+    <div class="row" style="margin:10px 0">
+      <button id="resign">Resign</button>
+      <button id="rematch" hidden>Rematch (swap colours)</button>
+    </div>
+    <div id="moves"></div>
+  </section>
 </main>
 
-<script type="module">
-import { Chess } from "https://esm.sh/chess.js@1.0.0";
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const PREFIX = 'friendchess-';
+const ICON = {p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
+const chess = new Chess();
+let peer, conn, isHost = false, code = '';
+let hostColor = 'w', myColor = 'w', result = '';
+let selected = null, pending = null, online = false;
+let myId = Math.random().toString(36).slice(2);
+try { myId = sessionStorage.chessId || (sessionStorage.chessId = myId); } catch {}
 
-const $=id=>document.getElementById(id);
-const PIECES={w:{k:"♔",q:"♕",r:"♖",b:"♗",n:"♘",p:"♙"},b:{k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"}};
-const PREFIX="frontend-room-chess:";
-let room=null,color=null,game=new Chess(),selected=null,targets=[],flipped=false,roomData=null;
-let writing=false;
+const say = t => $('status').textContent = t;
 
-function say(s=""){$("message").textContent=s}
-function roomKey(code){return PREFIX+code}
-function codeGen(){const chars="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let s="";for(let i=0;i<6;i++)s+=chars[Math.floor(Math.random()*chars.length)];return s}
-function save(data){localStorage.setItem(roomKey(room),JSON.stringify(data))}
-function read(code){const raw=localStorage.getItem(roomKey(code));return raw?JSON.parse(raw):null}
-function showMatch(){ $("lobby").classList.add("hidden");$("match").classList.remove("hidden");$("codeLabel").textContent=room;$("role").textContent="You are "+(color==="w"?"White ♙":"Black ♟");render() }
-
-$("create").onclick=()=>{
-  let code;do{code=codeGen()}while(read(code));
-  room=code;color="w";game=new Chess();selected=null;targets=[];
-  roomData={fen:game.fen(),white:true,black:false,ended:false,version:1};
-  save(roomData);say("");showMatch();
-};
-$("join").onclick=()=>{
-  const code=$("joinCode").value.trim().toUpperCase();
-  if(!/^[A-Z2-9]{6}$/.test(code)){say("Enter a valid six-character code.");return}
-  const data=read(code);
-  if(!data){say("Room not found in this browser. Open the creator's room in another tab on this same device/browser.");return}
-  if(data.black){say("This room already has two players.");return}
-  room=code;color="b";roomData={...data,black:true,version:(data.version||0)+1};save(roomData);
-  game.load(roomData.fen);say("");showMatch();
-};
-$("copy").onclick=async()=>{try{await navigator.clipboard.writeText(room);say("Room code copied.")}catch{say("Room code: "+room)}};
-$("flip").onclick=()=>{flipped=!flipped;render()};
-$("exit").onclick=()=>{room=null;color=null;selected=null;targets=[];$("match").classList.add("hidden");$("lobby").classList.remove("hidden");say("You left the room.")};
-$("resign").onclick=()=>{
-  if(!room||!roomData||roomData.ended)return;
-  const data=read(room);if(!data)return;
-  data.ended=true;data.winner=color==="w"?"Black":"White";data.version=(data.version||0)+1;save(data);
-};
-
-window.addEventListener("storage",e=>{
-  if(!room||e.key!==roomKey(room)||!e.newValue)return;
-  try{
-    const data=JSON.parse(e.newValue);
-    if(data.version===(roomData?.version||0))return;
-    roomData=data;game.load(data.fen);selected=null;targets=[];render();
-  }catch(err){say("Could not read the updated game state.")}
-});
-
-function statusText(){
-  if(roomData?.ended)return roomData.winner?roomData.winner+" wins by resignation.":"Game ended.";
-  if(!roomData?.black)return "Waiting for your friend to join…";
-  if(game.isCheckmate())return "Checkmate — "+(game.turn()==="w"?"Black":"White")+" wins!";
-  if(game.isStalemate())return "Draw — stalemate.";
-  if(game.isDraw())return "Draw!";
-  return (game.turn()==="w"?"White":"Black")+" to move"+(game.isCheck()?" · Check":"");
+// ---------- Connection ----------
+function createRoom() {
+  isHost = true;
+  code = Array.from({length:6}, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random()*32|0]).join('');
+  say('Creating room…');
+  peer = new Peer(PREFIX + code);
+  peer.on('open', () => { showGame(); say('Share the code. Waiting for your friend…'); });
+  peer.on('connection', c => {
+    if (conn && conn.open && conn.metadata.id !== c.metadata.id) {
+      c.on('open', () => { c.send({t:'full'}); setTimeout(() => c.close(), 500); });
+      return;
+    }
+    conn = c;
+    c.on('open', () => { online = true; sync(); });
+    c.on('data', onData);
+    c.on('close', () => { if (conn === c) { online = false; say('Friend disconnected. They can rejoin with the same code.'); } });
+  });
+  peer.on('error', onError);
 }
-function render(){
-  if(!room)return;
-  $("status").textContent=statusText();
-  $("role").textContent="You are "+(color==="w"?"White ♙":"Black ♟")+(roomData?.black?" · Opponent joined":" · Waiting for opponent");
-  const board=$("board");board.innerHTML="";
-  const files=flipped?"hgfedcba":"abcdefgh",ranks=flipped?"12345678":"87654321";
-  for(const rank of ranks)for(const file of files){
-    const sq=file+rank,p=game.get(sq),btn=document.createElement("button");
-    btn.className="sq "+(((file.charCodeAt(0)-97)+Number(rank))%2===0?"light":"dark");
-    if(sq===selected)btn.classList.add("sel");
-    if(targets.includes(sq))btn.classList.add(p?"take":"target");
-    if(p)btn.textContent=PIECES[p.color][p.type];
-    btn.addEventListener("click",()=>tap(sq));
-    board.appendChild(btn);
+
+function joinRoom() {
+  code = $('codeInput').value.trim().toUpperCase();
+  if (code.length !== 6) return say('Enter the 6-character room code.');
+  $('join').disabled = $('create').disabled = true;
+  say('Connecting…');
+  peer = new Peer();
+  peer.on('open', () => {
+    conn = peer.connect(PREFIX + code, {reliable:true, metadata:{id:myId}});
+    conn.on('open', () => { online = true; showGame(); });
+    conn.on('data', onData);
+    conn.on('close', () => { online = false; say('Disconnected. Reload the page and join again.'); });
+  });
+  peer.on('error', onError);
+}
+
+function onError(e) {
+  if (e.type === 'peer-unavailable') say('Room not found. Check the code, then reload.');
+  else say('Connection problem (' + e.type + '). Reload and try again.');
+}
+
+// ---------- Game logic (the host is the referee) ----------
+function onData(d) {
+  if (isHost) {
+    const guest = hostColor === 'w' ? 'b' : 'w';
+    if (d.t === 'move' && chess.turn() === guest) applyMove(d);
+    if (d.t === 'resign') resign(guest);
+    if (d.t === 'rematch') rematch();
+  } else if (d.t === 'state') {
+    chess.reset();
+    if (d.pgn) chess.load_pgn(d.pgn);
+    hostColor = d.hostColor;
+    myColor = hostColor === 'w' ? 'b' : 'w';
+    result = d.result;
+    selected = null;
+    render();
+  } else if (d.t === 'full') {
+    say('That room already has two players.');
+    $('game').hidden = true;
+    conn.removeAllListeners('close');
   }
 }
-function tap(sq){
-  if(!roomData?.black){say("Waiting for the second player.");return}
-  if(roomData?.ended||game.isGameOver())return;
-  if(game.turn()!==color){say("Please wait for your turn.");return}
-  const piece=game.get(sq);
-  if(selected){
-    const move=game.moves({square:selected,verbose:true}).find(m=>m.to===sq);
-    if(move){makeMove(selected,sq,move);return}
+
+function sync() {
+  if (conn && conn.open) conn.send({t:'state', pgn:chess.pgn(), hostColor, result});
+  render();
+}
+
+function applyMove(m) {
+  if (result || !chess.move({from:m.from, to:m.to, promotion:m.promotion})) return;
+  if (chess.in_checkmate()) result = (chess.turn() === 'w' ? 'Black' : 'White') + ' wins by checkmate.';
+  else if (chess.in_stalemate()) result = 'Draw by stalemate.';
+  else if (chess.in_draw() || chess.in_threefold_repetition()) result = 'Draw.';
+  sync();
+}
+
+function resign(color) {
+  if (result) return;
+  result = (color === 'w' ? 'White resigned. Black wins.' : 'Black resigned. White wins.');
+  sync();
+}
+
+function rematch() {
+  if (!result) return;
+  chess.reset(); result = ''; selected = null;
+  hostColor = hostColor === 'w' ? 'b' : 'w';
+  myColor = hostColor;
+  sync();
+}
+
+function sendMove(m) {
+  selected = null;
+  if (isHost) applyMove(m);
+  else { conn.send({t:'move', ...m}); render(); }
+}
+
+// ---------- Screen ----------
+function showGame() {
+  $('lobby').hidden = true;
+  $('game').hidden = false;
+  $('room').textContent = code;
+  render();
+}
+
+function render() {
+  const board = $('board'), grid = chess.board();
+  const last = chess.history({verbose:true}).pop();
+  const hints = selected ? chess.moves({square:selected, verbose:true}).map(m => m.to) : [];
+  board.innerHTML = '';
+  for (let i = 0; i < 64; i++) {
+    const j = myColor === 'w' ? i : 63 - i;   // flip for black
+    const r = j >> 3, f = j % 8, name = 'abcdefgh'[f] + (8 - r), p = grid[r][f];
+    const el = document.createElement('div');
+    el.className = 'sq' + ((r + f) % 2 ? ' d' : '') +
+      (name === selected ? ' sel' : '') +
+      (last && (name === last.from || name === last.to) ? ' last' : '') +
+      (hints.includes(name) ? ' hint' : '');
+    if (p) el.innerHTML = `<span class="${p.color}">${ICON[p.type]}\uFE0E</span>`;
+    el.onclick = () => clickSquare(name, p);
+    board.appendChild(el);
   }
-  if(piece&&piece.color===color){selected=sq;targets=game.moves({square:sq,verbose:true}).map(m=>m.to)}
-  else{selected=null;targets=[]}
-  render();say("");
+  $('moves').textContent = chess.pgn();
+  $('rematch').hidden = !result;
+  $('resign').hidden = !!result;
+  $('promo').hidden = true;
+  if (online) {
+    const you = myColor === 'w' ? 'White' : 'Black';
+    say(result || `You are ${you}. ${chess.turn() === myColor ? 'Your turn' : "Friend's turn"}${chess.in_check() ? ' (check!)' : ''}`);
+  }
 }
-function makeMove(from,to,m){
-  try{
-    const latest=read(room);
-    if(!latest||latest.ended){say("This game has ended.");return}
-    const current=new Chess(latest.fen);
-    if(current.turn()!==color){say("The other player moved first. Please try again.");return}
-    current.move({from,to,promotion:m.flags.includes("p")?"q":undefined});
-    const next={...latest,fen:current.fen(),version:(latest.version||0)+1,ended:current.isGameOver()};
-    if(current.isCheckmate())next.winner=color==="w"?"White":"Black";
-    save(next);roomData=next;game=current;selected=null;targets=[];render();say("");
-  }catch(e){say("Move could not be made: "+e.message)}
+
+function clickSquare(name, piece) {
+  if (!online || result || chess.turn() !== myColor) return;
+  const move = selected && chess.moves({square:selected, verbose:true}).find(m => m.to === name);
+  if (move) {
+    if (move.promotion) { pending = {from:selected, to:name}; $('promo').hidden = false; }
+    else sendMove({from:selected, to:name});
+  } else {
+    selected = piece && piece.color === myColor ? name : null;
+    render();
+  }
 }
+
+$('promo').onclick = e => { if (e.target.dataset.p) sendMove({...pending, promotion:e.target.dataset.p}); };
+$('create').onclick = () => { $('create').disabled = $('join').disabled = true; createRoom(); };
+$('join').onclick = joinRoom;
+
+let armed = false;
+$('resign').onclick = () => {
+  if (!online) return;
+  if (!armed) {
+    armed = true; $('resign').textContent = 'Tap again to resign';
+    setTimeout(() => { armed = false; $('resign').textContent = 'Resign'; }, 3000);
+    return;
+  }
+  armed = false; $('resign').textContent = 'Resign';
+  isHost ? resign(myColor) : conn.send({t:'resign'});
+};
+$('rematch').onclick = () => { if (online) isHost ? rematch() : conn.send({t:'rematch'}); };
+
+$('share').onclick = async () => {
+  const link = location.href.split('?')[0] + '?room=' + code;
+  const text = location.protocol === 'file:' ? code : link;
+  try { await navigator.clipboard.writeText(text); $('share').textContent = 'Copied'; }
+  catch { $('share').textContent = 'Code: ' + code; }
+};
+
+const invited = new URLSearchParams(location.search).get('room');
+if (invited) { $('codeInput').value = invited; say('Press "Join room" to play.'); }
 </script>
 </body>
 </html>
