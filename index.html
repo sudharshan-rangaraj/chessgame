@@ -16,7 +16,7 @@
   input{text-transform:uppercase;letter-spacing:3px;min-width:0;flex:1}
   .row{display:flex;gap:8px;flex-wrap:wrap}
   [hidden]{display:none!important}
-  #board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;aspect-ratio:1;container-type:inline-size}
+  #board{display:grid;grid-template-columns:repeat(8,1fr);width:100%;aspect-ratio:1;container-type:inline-size;touch-action:none;user-select:none;-webkit-user-select:none}
   .sq{display:grid;place-items:center;font-size:10cqw;line-height:1;cursor:pointer;background:var(--light);position:relative;aspect-ratio:1}
   .sq.d{background:var(--dark)}
   .sq.sel,.sq.last{box-shadow:inset 0 0 0 4px var(--accent)}
@@ -59,13 +59,14 @@
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-const PREFIX = 'friendchess-';
+const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+const PREFIX = 'friendchess-v2/';
 const ICON = {p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
 const chess = new Chess();
-let peer, conn, isHost = false, code = '';
+let client, guestId = '', joinTimer, isHost = false, code = '';
 let hostColor = 'w', myColor = 'w', result = '';
 let selected = null, pending = null, online = false;
 let myId = Math.random().toString(36).slice(2);
@@ -73,24 +74,31 @@ try { myId = sessionStorage.chessId || (sessionStorage.chessId = myId); } catch 
 
 const say = t => $('status').textContent = t;
 
-// ---------- Connection ----------
+// ---------- Connection (through a relay server) ----------
+const send = msg => client.publish(PREFIX + code + (isHost ? '/guest' : '/host'),
+  JSON.stringify({...msg, id: myId, peer: isHost ? guestId : ''}));
+
+function connect() {
+  const mine = PREFIX + code + (isHost ? '/host' : '/guest');
+  client = mqtt.connect(BROKER, {
+    connectTimeout: 10000,
+    will: {topic: PREFIX + code + (isHost ? '/guest' : '/host'),
+           payload: JSON.stringify({t:'left', id: myId})}
+  });
+  client.on('message', (topic, body) => {
+    let d; try { d = JSON.parse(body); } catch { return; }
+    onData(d);
+  });
+  client.on('offline', () => { online = false; say('Connection lost. Reconnecting…'); });
+  client.on('error', () => say('Cannot reach the server. Try another network.'));
+  client.on('connect', () => client.subscribe(mine, onReady));
+}
+
 function createRoom() {
   isHost = true;
   code = Array.from({length:6}, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random()*32|0]).join('');
   say('Creating room…');
-  peer = new Peer(PREFIX + code);
-  peer.on('open', () => { showGame(); say('Share the code. Waiting for your friend…'); });
-  peer.on('connection', c => {
-    if (conn && conn.open && conn.metadata.id !== c.metadata.id) {
-      c.on('open', () => { c.send({t:'full'}); setTimeout(() => c.close(), 500); });
-      return;
-    }
-    conn = c;
-    c.on('open', () => { online = true; sync(); });
-    c.on('data', onData);
-    c.on('close', () => { if (conn === c) { online = false; say('Friend disconnected. They can rejoin with the same code.'); } });
-  });
-  peer.on('error', onError);
+  connect();
 }
 
 function joinRoom() {
@@ -98,29 +106,48 @@ function joinRoom() {
   if (code.length !== 6) return say('Enter the 6-character room code.');
   $('join').disabled = $('create').disabled = true;
   say('Connecting…');
-  peer = new Peer();
-  peer.on('open', () => {
-    conn = peer.connect(PREFIX + code, {reliable:true, metadata:{id:myId}});
-    conn.on('open', () => { online = true; showGame(); });
-    conn.on('data', onData);
-    conn.on('close', () => { online = false; say('Disconnected. Reload the page and join again.'); });
-  });
-  peer.on('error', onError);
+  connect();
 }
 
-function onError(e) {
-  if (e.type === 'peer-unavailable') say('Room not found. Check the code, then reload.');
-  else say('Connection problem (' + e.type + '). Reload and try again.');
+function onReady(err) {
+  if (err) return say('Could not open the room. Reload and try again.');
+  if (isHost) {
+    showGame();
+    if (guestId) sync();
+    else say('Share the code. Waiting for your friend…');
+  } else {
+    send({t:'join'});
+    clearInterval(joinTimer);
+    joinTimer = setInterval(() => {
+      send({t:'join'});
+      say('No answer yet. Check the code and ask your friend to keep the game open.');
+    }, 4000);
+  }
 }
 
 // ---------- Game logic (the host is the referee) ----------
 function onData(d) {
   if (isHost) {
+    if (d.t === 'join') {
+      if (guestId && guestId !== d.id && online)
+        return client.publish(PREFIX + code + '/guest', JSON.stringify({t:'full', peer:d.id}));
+      guestId = d.id; online = true;
+      return sync();
+    }
+    if (d.id !== guestId) return;
+    if (d.t === 'left') { online = false; return say('Friend disconnected. They can rejoin with the same code.'); }
     const guest = hostColor === 'w' ? 'b' : 'w';
     if (d.t === 'move' && chess.turn() === guest) applyMove(d);
     if (d.t === 'resign') resign(guest);
     if (d.t === 'rematch') rematch();
-  } else if (d.t === 'state') {
+    return;
+  }
+  if (d.peer && d.peer !== myId) return;
+  if (d.t === 'left') { online = false; say('Your friend lost the connection. Waiting…'); }
+  else if (d.t === 'state') {
+    clearInterval(joinTimer);
+    online = true;
+    if ($('game').hidden) showGame();
     chess.reset();
     if (d.pgn) chess.load_pgn(d.pgn);
     hostColor = d.hostColor;
@@ -130,13 +157,13 @@ function onData(d) {
     render();
   } else if (d.t === 'full') {
     say('That room already has two players.');
-    $('game').hidden = true;
-    conn.removeAllListeners('close');
+    clearInterval(joinTimer);
+    client.end();
   }
 }
 
 function sync() {
-  if (conn && conn.open) conn.send({t:'state', pgn:chess.pgn(), hostColor, result});
+  if (guestId) send({t:'state', pgn:chess.pgn(), hostColor, result});
   render();
 }
 
@@ -165,7 +192,7 @@ function rematch() {
 function sendMove(m) {
   selected = null;
   if (isHost) applyMove(m);
-  else { conn.send({t:'move', ...m}); render(); }
+  else { send({t:'move', ...m}); render(); }
 }
 
 // ---------- Screen ----------
@@ -190,7 +217,7 @@ function render() {
       (last && (name === last.from || name === last.to) ? ' last' : '') +
       (hints.includes(name) ? ' hint' : '');
     if (p) el.innerHTML = `<span class="${p.color}">${ICON[p.type]}\uFE0E</span>`;
-    el.onclick = () => clickSquare(name, p);
+    el.dataset.sq = name;
     board.appendChild(el);
   }
   $('moves').textContent = chess.pgn();
@@ -215,6 +242,19 @@ function clickSquare(name, piece) {
   }
 }
 
+const pieceAt = sq => chess.get(sq);
+$('board').onpointerdown = e => {
+  const el = e.target.closest('.sq');
+  if (!el) return;
+  e.target.releasePointerCapture?.(e.pointerId);
+  clickSquare(el.dataset.sq, pieceAt(el.dataset.sq));
+};
+document.addEventListener('pointerup', e => {
+  const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('.sq');
+  if (el && selected && el.dataset.sq !== selected && $('promo').hidden)
+    clickSquare(el.dataset.sq, pieceAt(el.dataset.sq));
+});
+
 $('promo').onclick = e => { if (e.target.dataset.p) sendMove({...pending, promotion:e.target.dataset.p}); };
 $('create').onclick = () => { $('create').disabled = $('join').disabled = true; createRoom(); };
 $('join').onclick = joinRoom;
@@ -228,9 +268,9 @@ $('resign').onclick = () => {
     return;
   }
   armed = false; $('resign').textContent = 'Resign';
-  isHost ? resign(myColor) : conn.send({t:'resign'});
+  isHost ? resign(myColor) : send({t:'resign'});
 };
-$('rematch').onclick = () => { if (online) isHost ? rematch() : conn.send({t:'rematch'}); };
+$('rematch').onclick = () => { if (online) isHost ? rematch() : send({t:'rematch'}); };
 
 $('share').onclick = async () => {
   const link = location.href.split('?')[0] + '?room=' + code;
